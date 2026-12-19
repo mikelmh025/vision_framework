@@ -40,6 +40,7 @@ def split_train_val(config, trainset):
 
     # Split valset from trainset. 10% of the trainset or 5000 samples
     split_train_size = config['train']['train_size']*len(trainset) if config['train']['train_size'] < 1 else config['train']['train_size']
+    split_train_size = int(split_train_size)
     val_size = len(trainset) - split_train_size
     split_a, split_b = random_split(range(len(trainset)), [int(split_train_size), int(val_size)])
     split_train_idx, val_idx = split_a.indices, split_b.indices
@@ -116,6 +117,7 @@ def get_dataset(config, train_transform, test_transform, download=True):
     
     trainset, valset = split_train_val(config, trainset)
 
+    valset.transform = test_transform
     return trainset, testset, valset
 
 def get_transform(config):

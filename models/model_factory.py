@@ -45,43 +45,44 @@ def modify_classifier(name, model, num_classes):
 
 
 def get_model_backbone(name, pretrained=True):
+    weights = 'IMAGENET1K_V1' if pretrained else None
     if 'resnet' in name.lower():
         if '18' in name.lower():
-            model = resnet18(weights='IMAGENET1K_V1')
+            model = resnet18(weights=weights)
         elif '34' in name.lower():
-            model = resnet34(weights='IMAGENET1K_V1')
+            model = resnet34(weights=weights)
         elif '50' in name.lower():
-            model = resnet50(weights='IMAGENET1K_V1')
+            model = resnet50(weights=weights)
         elif '101' in name.lower():
-            model = resnet101(weights='IMAGENET1K_V1')
+            model = resnet101(weights=weights)
         elif '152' in name.lower():
-            model = resnet152(weights='IMAGENET1K_V1')
+            model = resnet152(weights=weights)
 
 
         
     elif 'vgg' in name.lower():
         if '11' in name.lower():
-            model = vgg11(weights='IMAGENET1K_V1')
+            model = vgg11(weights=weights)
         elif '13' in name.lower():
-            model = vgg13(weights='IMAGENET1K_V1')
+            model = vgg13(weights=weights)
         elif '16' in name.lower():
-            model = vgg16(weights='IMAGENET1K_V1')
+            model = vgg16(weights=weights)
         elif '19' in name.lower():
-            model = vgg19(weights='IMAGENET1K_V1')
+            model = vgg19(weights=weights)
         
     
     # input size: 224x224
     elif 'vit' in name.lower():
         if 'base' in name.lower():
             if '16' in name.lower():
-                model = vit_b_16(weights='IMAGENET1K_V1')
+                model = vit_b_16(weights=weights)
             elif '32' in name.lower():
-                model = vit_b_32(weights='IMAGENET1K_V1')
+                model = vit_b_32(weights=weights)
         elif 'large' in name.lower():
             if '16' in name.lower():
-                model = vit_l_16(weights='IMAGENET1K_V1')
+                model = vit_l_16(weights=weights)
             elif '32' in name.lower():
-                model = vit_l_32(weights='IMAGENET1K_V1')
+                model = vit_l_32(weights=weights)
 
     else:
         print('We don\'t have this model yet.')
@@ -105,5 +106,3 @@ if __name__ == "__main__":
         print('-------------------')
         if out.shape[1] != 10:
             print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!')
-
-        

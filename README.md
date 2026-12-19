@@ -1,19 +1,34 @@
-# Torch vision framework for cifar10 classification
+# Vision experiments in PyTorch
 
-## Training your Model
-You can train your model on either the cifar10 dataset or the clothing1mpp dataset. -->
+Train an image classifier on a long-tailed version of CIFAR-10. Change the class distribution, loss or backbone in YAML and compare runs in TensorBoard.
 
-### Train on Cifar10
-`python main.py --config=configs/cifar10/default.yaml`
+## Run a quick check
 
+```sh
+python -m pip install -r requirements.txt
+python smoke_test.py
+```
 
+This trains ResNet-18 for two batches on synthetic 32 × 32 images and runs evaluation. It uses temporary logs and needs no dataset or pretrained weights. The accuracy on random inputs has no benchmark meaning.
 
+## Train on CIFAR-10
 
-## Customizing your Training Process
-Here's how you can customize different components of your training process:
+```sh
+python main.py --config configs/default.yaml
+tensorboard --logdir results
+```
 
-- **Training loop**: Refer to the examples in the `train_loops` directory
-- **Model**: Refer to the examples in the `models` directory
-- **Dataset**: Refer to the examples in the `loaders` directory
-- **Optimizer**: Refer to the examples in the `optimizer_factory.py` file
-- **Loss function**: Refer to the examples in the `loss_function_factory.py` file
+Run from the repository root. The first run downloads CIFAR-10 and ImageNet weights. The default configuration uses 100 epochs and a target ratio of 0.1 between the last and first classes. The loop checks both the epoch limit and any positive `global_iteration` limit at epoch boundaries. Each run saves its configuration, logs and periodic checkpoints under `results/`.
+
+For a short run on real data, use [default_debug.yaml](configs/cifar10/default_debug.yaml). To start from random weights, set `model.pretrained` to `false`.
+
+## Design an experiment
+
+| Change | Where to start |
+| --- | --- |
+| Class imbalance | Set `train.imbalance_factor` in [the base configuration](configs/default.yaml). Try 1.0 and 0.1 with the same seeds. |
+| Architecture | [Model factory](models/model_factory.py) |
+| Objective | [Loss functions](loss_factory.py) and [training loops](train_loops) |
+| Optimization | [Optimizers and schedules](optimizer_factory.py) |
+
+The experimental DROPS loop also needs `cvxpy`. Clothing1M++ uses separate local data and split files. See [its configuration](configs/clothing1mpp/default.yaml) before running.

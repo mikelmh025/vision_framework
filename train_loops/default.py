@@ -67,6 +67,7 @@ def init_running_vars(train_package):
     train_package['running_vars']['t0'] = time.time()
     
 
+@torch.no_grad()
 def eval(test_package):
     valloader, model, criterion, device, config \
         = test_package['valloader'], test_package['model'], test_package['criterion'], test_package['device'], test_package['config']

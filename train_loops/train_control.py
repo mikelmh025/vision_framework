@@ -4,7 +4,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
 import loss_factory
-import cvxpy as cp
 import time
 
 # from train_loops.default import train_epoch_default
@@ -21,6 +20,3 @@ def train_control(train_package, loop_type):
     elif loop_type == 'drops':
         if 'train_epoch_drops' not in globals(): from train_loops.drops import train_epoch_drops
         return train_epoch_drops(train_package)
-
-
-

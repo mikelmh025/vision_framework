@@ -10,10 +10,12 @@ def test_control(test_package, loop_type):
         return test_default(test_package)
    
 
+@torch.no_grad()
 def test_default(test_package):
     testloader, model, criterion, device, config \
         = test_package['testloader'], test_package['model'], test_package['criterion'], test_package['device'], test_package['config']
     
+    model.eval()
     correct, total = 0.0, 0.0
     for i, data in enumerate(testloader):
         inputs, labels = data[0].to(device), data[1].to(device)

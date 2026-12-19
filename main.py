@@ -1,3 +1,4 @@
+import random
 import numpy as np
 import torch
 import torch.nn as nn
@@ -48,13 +49,15 @@ def train_eval_loop(full_package, config):
     full_package['it_global'] = 0
     full_package['epoch'] = 0
 
-    while full_package['epoch'] < config['train']['epochs'] or full_package['it_global'] < config['train']['global_iteration']:
+    max_steps = config['train']['global_iteration']
+    while (full_package['epoch'] < config['train']['epochs']
+           and (max_steps <= 0 or full_package['it_global'] < max_steps)):
         # train loop
         train_loss = train_control(full_package, config['train']['loop_type'])
         # test loop
         acc = test.test_control(full_package, config['test']['loop_type'])
         full_package['scheduler'].step()
-        print(f"Epoch {full_package['epoch']+ 1}, test Accuracy: {acc:.4f}")
+        print(f"Epoch {full_package['epoch']}, test Accuracy: {acc:.4f}")
 
         if config['train']['debug'] and full_package['epoch'] >= 5: break
     
@@ -71,7 +74,7 @@ def main(config):
 
     # Define the model, loss function, and optimizer.
     # TODO: Deal with loading pretrained models
-    model_factory.get_model(config['model']['name'], pretrained=True, num_classes=config['data']['num_classes'],full_package=full_package)
+    model_factory.get_model(config['model']['name'], pretrained=config["model"].get("pretrained", True), num_classes=config['data']['num_classes'],full_package=full_package)
     full_package, config = model2device(full_package, config)
 
     # TODO: optmizer lr boundaries
@@ -90,13 +93,14 @@ def main(config):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument('--config', type=str, default='config.yaml', help='Path to the config file.')
+    parser.add_argument('--config', type=str, default='configs/default.yaml', help='Path to the config file.')
     args = parser.parse_args()
     
 
     config = utils.start_program(args)    
     
-    np.random.RandomState(seed=config['general']['np_seed'])
+    random.seed(config['general']['np_seed'])
+    np.random.seed(seed=config['general']['np_seed'])
     torch.manual_seed(config['general']['torch_seed'])
 
 
