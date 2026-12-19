@@ -8,7 +8,8 @@ def train_epoch_default(train_package):
     
     train_package_keys = ['trainloader', 'valloader', 'model', 'criterion', 'optimizer', 'device', 'config','epoch']
     trainloader, valloader,model, criterion, optimizer, device, config, epoch = utils.parse_keys(train_package_keys, train_package)
-    iterations_per_epoch = len(trainloader)
+    max_steps = config['train'].get('global_iteration', -1)
+    eval_freq = config['train']['eval_freq']
 
     save_model_dir = config['general']['save_model_dir']
     train_summary_writer, eval_summary_writer, fp_log_res = \
@@ -17,8 +18,10 @@ def train_epoch_default(train_package):
     init_running_vars(train_package)
     model.train()
     running_loss = 0.0
+    total_loss = samples = 0
     for it, data in enumerate(trainloader):
-        it_global = epoch * iterations_per_epoch + it
+        if max_steps > 0 and train_package['it_global'] >= max_steps:
+            break
 
         inputs, labels = data[0].to(device), data[1].to(device)
         inputs, labels = inputs.float(), labels.long()
@@ -31,6 +34,10 @@ def train_epoch_default(train_package):
         loss.backward()
         optimizer.step()
 
+        train_package['it_global'] += 1
+        it_global = train_package['it_global']
+        total_loss += loss.item() * len(inputs)
+        samples += len(inputs)
         running_loss += loss.item()
         if config['train']['print_every'] > 0 and it % config['train']['print_every'] == config['train']['print_every'] - 1:
             train_summary_writer.add_scalar('loss/train', loss.item(), global_step=it_global)
@@ -40,7 +47,7 @@ def train_epoch_default(train_package):
             print(info_str)
             fp_log_res.write(info_str + '\n')
 
-        if it_global > 0 and it_global % config['train']['eval_freq'] == 0:
+        if eval_freq > 0 and it_global % eval_freq == 0:
             # Save train_package
             utils.save_train_package(train_package,save_model_dir + '/train_package_last.pth',keys_to_save)
             eval_acc = eval(train_package)
@@ -52,13 +59,15 @@ def train_epoch_default(train_package):
             print(info_str)
             fp_log_res.write(info_str + '\n')
 
-        if config['train']['debug'] and it >= 5: break 
+        if config['train']['debug'] and it >= 5:
+            break
+        if max_steps > 0 and it_global >= max_steps:
+            break
 
     
-    train_package['it_global'] += iterations_per_epoch
     train_package['epoch'] += 1
 
-    return running_loss / len(trainloader)
+    return total_loss / samples if samples else 0.0
 
 
 def init_running_vars(train_package):

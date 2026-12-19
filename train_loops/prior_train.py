@@ -21,40 +21,29 @@ def prior_drops(train_package):
     config = train_package['config']
     imbalance_info = train_package['imbalance_info']
 
-    # TODO: optimize this for speed
-    # TODO: Don't hardcode this
-    # revise class-level weights
-    if config['train']['drops']['re_weight_type'] == 'none' or config['train']['drops']['is_upsampling']:
-        if config['data']['dataset_name'] == 'cifar10':
-            imbalance_info['samples_per_cls'] = [5000] * config['data']['num_classes']
-        elif config['data']['dataset_name'] == 'cifar100':
-            imbalance_info['samples_per_cls'] = [500] * config['data']['num_classes']
-            
-    if config['train']['drops']['re_weight_type'] == 'sqrt':
-        raise NotImplementedError
-        imbalance_info['samples_per_cls'] = tf.sqrt(tf.dtypes.cast(imbalance_info['samples_per_cls'], dtype=tf.float64))
-        imbalance_info['samples_per_cls'] = imbalance_info['samples_per_cls'].numpy().tolist()
+    options = config['train']['drops']
+    counts = np.asarray(imbalance_info['samples_per_cls'], dtype=float)
+    if np.any(counts <= 0):
+        raise ValueError("DROPS requires a training example in each class.")
+    if options['re_weight_type'] == 'none' or options['is_upsampling']:
+        # Equal class weights without assuming a particular dataset size.
+        counts[:] = counts.max()
+    elif options['re_weight_type'] == 'sqrt':
+        counts = np.sqrt(counts)
+    imbalance_info['samples_per_cls'] = counts.tolist()
 
-    # Initialize g_y to be the same as uniform | prior p(y)| 1/p(y)
-    # Default is set to be 'uniform'
-    if config['train']['drops']['metric_base'] == 'uniform':
-        g_y = [1] * config['data']['num_classes']
-    elif config['train']['drops']['metric_base'] == 'prior' and config['train']['drops']['re_weight_type'] == 'prior':
-        g_y = [1/i for i in imbalance_info['samples_per_cls']]
-    elif config['train']['drops']['metric_base'] == 'recip_prior' and config['train']['drops']['re_weight_type'] == 'prior':
-        g_y = imbalance_info['samples_per_cls']
-    g_y = g_y / np.sum(g_y)
-    alpha_y = [1/i for i in imbalance_info['samples_per_cls']]
-    alpha_y = torch.tensor(alpha_y).float()
-    alpha_y *= torch.sum(torch.tensor(imbalance_info['samples_per_cls']).float())
-
-
+    if options['metric_base'] == 'uniform':
+        base = np.ones_like(counts)
+    elif options['metric_base'] == 'prior':
+        base = 1.0 / counts
+    elif options['metric_base'] == 'recip_prior':
+        base = counts
+    else:
+        raise ValueError(f"Unknown DROPS metric base {options['metric_base']!r}.")
+    g_y = torch.tensor(base / base.sum(), dtype=torch.float32)
+    alpha_y = torch.tensor(counts.sum() / counts, dtype=torch.float32)
+    r_list = g_y.clone()
     lambd = 1.0
-    # set the r_list to be the u in the constraint D(u, g) < delta
-    r_list = g_y
-
-    g_y = torch.tensor(g_y).float()
-    r_list = torch.tensor(r_list).float()
 
     train_package['drops_info'] = {
         'g_y': g_y,

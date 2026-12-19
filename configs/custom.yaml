@@ -1,0 +1,22 @@
+inherit_from: configs/default.yaml
+data:
+  dataset_name: custom
+  train_dir: datasets/photos/train
+  test_dir: datasets/photos/test
+  # val_dir: datasets/photos/val
+  num_classes: 2
+  image_size: 96
+
+model:
+  pretrained: false
+
+train:
+  train_size: 0.8
+  batch_size: 8
+  num_workers: 0
+  epochs: 1
+  imbalance_factor: 1.0
+  print_every: 1
+test:
+  batch_size: 8
+  num_workers: 0

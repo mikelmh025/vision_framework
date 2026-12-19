@@ -1,214 +1,204 @@
-from torchvision.datasets import CIFAR10, CIFAR100, MNIST
-from torchvision import transforms
-from torchvision.datasets import ImageFolder
-from torch.utils.data import DataLoader, RandomSampler  
-from torch.utils.data import random_split
-import copy
+"""Data splits, image transforms and class sampling for supervised classification."""
 
+import copy
+from pathlib import Path
+import random
 
 import numpy as np
-import random
+import torch
+from torch.utils.data import DataLoader, RandomSampler
+from torchvision import transforms
+from torchvision.datasets import CIFAR10, CIFAR100, ImageFolder, MNIST
+
 
 def get_loaders(config, full_package):
     print('==> Preparing data..')
-    train_transform, test_transform = get_transform(config)
+    trainset, testset, valset = get_dataset(config, *get_transform(config))
+    get_imbalance_loader(config, full_package, trainset)
+    train, test = config['train'], config['test']
+    train_options = dict(batch_size=train['batch_size'], num_workers=train['num_workers'])
+    eval_options = dict(batch_size=test['batch_size'], num_workers=test['num_workers'])
+    full_package['trainloader'] = DataLoader(trainset, shuffle=True, **train_options)
+    full_package['valloader'] = DataLoader(valset, shuffle=False, **eval_options)
+    full_package['testloader'] = DataLoader(testset, shuffle=False, **eval_options)
 
-    # Continue: 6/20/2023 Afternoon
-    trainset, testset, valset = get_dataset(config,train_transform,test_transform)
-        
-    # Imbalance loader. config['train']['imbalance_factor'] = 1 means no imbalance
-    full_package = get_imbalance_loader(config, full_package,trainset)
-    
-
-    trainloader = DataLoader(trainset, batch_size=config['train']['batch_size'], shuffle=True, num_workers=config['train']['num_workers'])
-    valloader = DataLoader(valset, batch_size=config['train']['batch_size'], shuffle=True, num_workers=config['test']['num_workers'])
-    testloader = DataLoader(testset, batch_size=config['test']['batch_size'], shuffle=False, num_workers=config['test']['num_workers'])
-
-    full_package['trainloader'],full_package['valloader'],full_package['testloader'] = trainloader,valloader,testloader
-
-    if config['train']['loop_type'] == 'peer':
-        peer_sampler_x,peer_sampler_y = RandomSampler(trainset, replacement=True),RandomSampler(trainset, replacement=True)
-        full_package['peerloader_x'] = DataLoader(trainset, batch_size=config['train']['batch_size'], \
-                                                  shuffle=False, sampler=peer_sampler_x, num_workers=config['train']['num_workers'])
-        full_package['peerloader_y'] = DataLoader(trainset, batch_size=config['train']['batch_size'], \
-                                                  shuffle=False, sampler=peer_sampler_y, num_workers=config['train']['num_workers'])
-
-
+    if train['loop_type'] == 'peer':
+        for key in ('peerloader_x', 'peerloader_y'):
+            sampler = RandomSampler(trainset, replacement=True)
+            full_package[key] = DataLoader(trainset, sampler=sampler, **train_options)
     return full_package
+
+
+def _select_rows(dataset, indices):
+    """Keep image references, samples and labels aligned, including repeats."""
+    if isinstance(dataset, ImageFolder):
+        dataset.samples = [dataset.samples[i] for i in indices]
+        dataset.imgs = dataset.samples
+        dataset.targets = [label for _, label in dataset.samples]
+    else:
+        dataset.data = dataset.data[indices]
+        if torch.is_tensor(dataset.targets):
+            dataset.targets = dataset.targets[indices]
+        else:
+            dataset.targets = np.asarray(dataset.targets)[indices]
+
 
 def split_train_val(config, trainset):
+    """Split by index so a validation transform can be assigned independently."""
+    size = config['train']['train_size']
+    count = int(size * len(trainset)) if 0 < size < 1 else int(size)
+    if not 0 < count < len(trainset):
+        raise ValueError('train_size must leave nonempty training and validation sets.')
+    order = torch.randperm(len(trainset)).tolist()
+    if isinstance(trainset, ImageFolder):
+        # Tiny folders can lose a whole class in an unconstrained random split.
+        if count < len(trainset.classes):
+            raise ValueError('Increase train_size to include each class or supply data.val_dir.')
+        first, other = {}, []
+        for i in order:
+            label = trainset.targets[i]
+            if label in first:
+                other.append(i)
+            else:
+                first[label] = i
+        order = list(first.values()) + other
 
-    # Split valset from trainset. 10% of the trainset or 5000 samples
-    split_train_size = config['train']['train_size']*len(trainset) if config['train']['train_size'] < 1 else config['train']['train_size']
-    split_train_size = int(split_train_size)
-    val_size = len(trainset) - split_train_size
-    split_a, split_b = random_split(range(len(trainset)), [int(split_train_size), int(val_size)])
-    split_train_idx, val_idx = split_a.indices, split_b.indices
-
-    split_trainset, valset = copy.deepcopy(trainset), copy.deepcopy(trainset)
-
-    split_trainset.data = split_trainset.data[split_train_idx]
-    split_trainset.targets = np.array(split_trainset.targets)[split_train_idx]
-
-    valset.data = valset.data[val_idx]
-    valset.targets = np.array(valset.targets)[val_idx]
-
-    if not config['train']['train_on_full']: trainset = split_trainset
-    if val_size > 20000: print('Warning: val_size is larger than 20000')
-
+    # Only replace the changed attributes. Keep the large source arrays shared
+    # until the two indexed subsets have been materialized.
+    valset = copy.copy(trainset)
+    _select_rows(valset, order[count:])
+    if not config['train']['train_on_full']:
+        trainset = copy.copy(trainset)
+        _select_rows(trainset, order[:count])
     return trainset, valset
 
-# data_set is subset of trainset
-def get_imbalance_loader(config, full_package,data_set):
-    y_clean = np.array(data_set.targets)
-    samples_per_cls = get_cls_num(y_clean, config['train']['imbalance_factor'], 
-                                    cls_num=config['data']['num_classes'])
-    selected_idx = get_cls_idx(num_per_cls=samples_per_cls, y_train=y_clean,
-                            is_upsampling=config['train']['imbalance_is_upsampling'])
-    
-    data_set.data = data_set.data[selected_idx] # Update data / select only the selected indices
-    data_set.targets = np.array(data_set.targets)[selected_idx] # Update targets / select only the selected indices
-    full_package['imbalance_info'] = {'samples_per_cls': samples_per_cls, 'selected_idx': selected_idx}
 
+def get_imbalance_loader(config, full_package, data_set):
+    train = config['train']
+    labels = np.asarray(data_set.targets)
+    if labels.ndim == 2 and labels.shape[1] == 1:
+        labels = labels[:, 0]
+    counts = get_cls_num(labels, train['imbalance_factor'], config['data']['num_classes'])
+    selected = get_cls_idx(counts, labels, train['imbalance_is_upsampling'])
+    _select_rows(data_set, selected)
+    full_package['imbalance_info'] = {
+        'samples_per_cls': np.bincount(labels[selected], minlength=len(counts)).tolist(),
+        'selected_idx': selected,
+    }
     return full_package
 
-# def get_dataset(name, root, train=True, transform=None, download=True):
-def get_dataset(config, train_transform, test_transform, download=True):
-    name = config['data']['dataset_name']
-    train_root, test_root = config['data']['train_dir'], config['data']['test_dir']
 
-    if name.lower() == 'cifar10':
-        trainset = CIFAR10(root=train_root, train=True, transform=train_transform, download=download)
-        testset  = CIFAR10(root=test_root, train=False, transform=test_transform, download=download)
-    elif name.lower() == 'cifar100':
-        trainset = CIFAR100(root=train_root, train=True, transform=train_transform, download=download)
-        testset  = CIFAR100(root=test_root, train=False, transform=test_transform, download=download)
-    elif name.lower() == 'mnist':
-        trainset = MNIST(root=train_root, train=True, transform=train_transform, download=download)
-        testset  = MNIST(root=test_root, train=False, transform=test_transform, download=download)
-    elif name.lower() == 'clothing1mpp':
+def _custom_folders(config, train_transform, test_transform):
+    data = config['data']
+    keys = ['train_dir', 'test_dir']
+    if data.get('val_dir'):
+        keys.append('val_dir')
+    elif config['train']['train_on_full']:
+        raise ValueError('Supply data.val_dir with train_on_full to keep validation independent.')
+    paths = [Path(data[key]).resolve() for key in keys]
+    if len(set(paths)) != len(paths) or any(a in b.parents for a in paths for b in paths):
+        raise ValueError('Use separate, non-nested train_dir, test_dir and val_dir folders.')
+
+    trainset = ImageFolder(paths[0], transform=train_transform)
+    if len(trainset.classes) != data['num_classes']:
+        raise ValueError(f"data.num_classes must match the {len(trainset.classes)} training folders.")
+
+    def evaluation_set(path):
+        dataset = ImageFolder(path, transform=test_transform)
+        if dataset.class_to_idx != trainset.class_to_idx:
+            raise ValueError(f'Class folders in {path} must match {trainset.classes}.')
+        return dataset
+
+    testset = evaluation_set(paths[1])
+    if len(paths) == 3:
+        valset = evaluation_set(paths[2])
+    else:
+        trainset, valset = split_train_val(config, trainset)
+        valset.transform = test_transform
+    return trainset, testset, valset
+
+
+def get_dataset(config, train_transform, test_transform, download=True):
+    data = config['data']
+    name = data['dataset_name'].lower()
+    if name == 'custom':
+        return _custom_folders(config, train_transform, test_transform)
+    if name == 'clothing1mpp':
         from loaders.clothing1mpp import Clothing1mPP
 
-        path_dict ={
-            'root': config['data']['root'], # Root dir of the dataset that includes folders of images: Jacket, Shirt, etc.
-            'full_label_json_path': config['data']['full_label_json_path'], # Json file that includes all the labels
-            'split_path':config['data']['split_path'] # Dir includes to test_ids.pt, train_ids.pt, val_ids.pt
-        }
-        image_size = config['data']['image_size']
-        label_types = config['data']['label_types']
-        debug = config['train']['debug']
-        
-        # Load datasets
-        trainset = Clothing1mPP(path_dict, image_size,debug=debug,split='train',label_types=label_types,transform=train_transform)
-        pre_load = trainset.pre_load
-        valset = Clothing1mPP(path_dict, image_size,debug=debug,split='val',label_types=label_types,pre_load=pre_load,transform=test_transform)
-        testset = Clothing1mPP(path_dict, image_size,debug=debug,split='test',label_types=label_types,pre_load=pre_load,transform=test_transform)
+        paths = {key: data[key] for key in ('root', 'full_label_json_path', 'split_path')}
+        options = dict(image_size=data['image_size'], debug=config['train']['debug'],
+                       label_types=data['label_types'])
+        trainset = Clothing1mPP(paths, split='train', transform=train_transform, **options)
+        options.update(pre_load=trainset.pre_load, transform=test_transform)
+        valset = Clothing1mPP(paths, split='val', **options)
+        testset = Clothing1mPP(paths, split='test', **options)
         return trainset, testset, valset
 
-    elif name.lower() == 'custom':
-        # Assuming your images are in a folder structure like:
-        # root/dog/xxx.png
-        # root/cat/yyy.png
-        # ...
-        # Where 'root' is specified in your yaml file.
-        return ImageFolder(root=root, transform=transform)
-    else:
-        raise ValueError(f'Dataset {name} not recognized. Choose from ["cifar10", "cifar100", "mnist"]')
-    
+    datasets = {'cifar10': CIFAR10, 'cifar100': CIFAR100, 'mnist': MNIST}
+    if name not in datasets:
+        raise ValueError(f'Unknown dataset {name}. Use cifar10, cifar100, mnist, custom or clothing1mpp.')
+    dataset = datasets[name]
+    trainset = dataset(root=data['train_dir'], train=True, transform=train_transform, download=download)
+    testset = dataset(root=data['test_dir'], train=False, transform=test_transform, download=download)
     trainset, valset = split_train_val(config, trainset)
-
     valset.transform = test_transform
     return trainset, testset, valset
 
+
 def get_transform(config):
-    name = config['data']['dataset_name']
-    image_size = config['data']['image_size']
-
-    if name.lower() == 'cifar10':
-        if image_size!=32: print('Warning: cifar10 image_size is not 32')
-        train_transform = transforms.Compose([
-            transforms.RandomCrop(image_size, padding=4), 
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010)),
-        ])
-        test_transform = transforms.Compose([
-            transforms.ToTensor(),
-            transforms.Normalize((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010)),
-        ])
-    elif name.lower() == 'cifar100':
-        if image_size!=32: print('Warning: cifar10 image_size is not 32')
-        train_transform = transforms.Compose([
-            transforms.RandomCrop(image_size, padding=4),
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            transforms.Normalize((0.5071, 0.4867, 0.4408), (0.2675, 0.2565, 0.2761)),
-        ])
-
-        test_transform = transforms.Compose([
-            transforms.ToTensor(),
-            transforms.Normalize((0.5071, 0.4867, 0.4408), (0.2675, 0.2565, 0.2761)),
-        ])
+    data = config['data']
+    name = data['dataset_name'].lower()
+    size = data['image_size']
+    statistics = {
+        'cifar10': ((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010)),
+        'cifar100': ((0.5071, 0.4867, 0.4408), (0.2675, 0.2565, 0.2761)),
+        'mnist': ((0.1307,) * 3, (0.3081,) * 3),
+        'clothing1mpp': ((0.6959, 0.6537, 0.6371), (0.3113, 0.3192, 0.3214)),
+        'custom': ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)),
+    }
+    if name not in statistics:
+        raise ValueError(f'Unknown dataset {name}.')
+    common = [transforms.Resize((size, size))]
+    augment = [transforms.RandomCrop(size, padding=4)]
+    if name == 'mnist':
+        common.append(transforms.Grayscale(num_output_channels=3))
     else:
-        train_transform = transforms.Compose([
-            transforms.Resize((image_size, image_size)),  # Resize the image to the desired crop size
-            transforms.RandomCrop(image_size, padding=4),
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            transforms.Normalize((0.6959, 0.6537, 0.6371), (0.3113, 0.3192, 0.3214))
-        ])
+        augment.append(transforms.RandomHorizontalFlip())
+    finish = [transforms.ToTensor(), transforms.Normalize(*statistics[name])]
+    return transforms.Compose(common + augment + finish), transforms.Compose(common + finish)
 
-        test_transform = transforms.Compose([
-            transforms.Resize((image_size, image_size)),  # Resize the image to the desired crop size
-            transforms.ToTensor(),
-            transforms.Normalize((0.6959, 0.6537, 0.6371), (0.3113, 0.3192, 0.3214))
-        ])
-        
-
-    
-    return train_transform, test_transform
 
 def get_cls_num(y_train, imb_factor=None, cls_num=10):
-    """Get a list of image numbers for each class.
-    Given cifar version Num of imgs follows emponential distribution
-    img max: 5000 / 500 * e^(-imb * 0);
-    img min: 5000 / 500 * e^(-imb * int(dataset_name - 1))
-    exp(-imb * (int(dataset_name) - 1)) = img_max / img_min
-    Args:
-        dataset_name: str, 'cifar10', 'cifar100
-        y_train: the training label
-        imb_factor: float, imbalance factor: img_min/img_max, None if geting
-        default cifar data number
-    Returns:
-        img_num_per_cls: a list of number of images per class
-    """
-    img_max = len(list(np.where(np.array(y_train) == 0)[0]))
-    if imb_factor is None:
-        return [img_max] * cls_num
-    img_num_per_cls = []
-    for cls_idx in range(cls_num):
-        idx_this_class = list(np.where(np.array(y_train) == cls_idx)[0])
-        num = img_max * (imb_factor**(cls_idx / (cls_num - 1.0)))
-        img_num_per_cls.append(min(int(num), len(idx_this_class)))
-    return img_num_per_cls
+    """Cap each class by an exponential schedule, retaining every available class."""
+    labels = np.asarray(y_train)
+    if labels.ndim == 2 and labels.shape[1] == 1:
+        labels = labels[:, 0]
+    if labels.ndim != 1 or not np.issubdtype(labels.dtype, np.integer):
+        raise ValueError('The sampler needs one integer class per image.')
+    if not labels.size or labels.min() < 0 or labels.max() >= cls_num:
+        raise ValueError('Training labels must be nonempty and in range for data.num_classes.')
+    available = np.bincount(labels, minlength=cls_num).tolist()
+    if imb_factor is None or imb_factor == 1:
+        return available
+    if not 0 < imb_factor <= 1:
+        raise ValueError('imbalance_factor must be greater than zero and at most one.')
+    largest = max(available)
+    return [
+        min(count, max(1, int(largest * imb_factor ** (i / max(1, cls_num - 1)))))
+        for i, count in enumerate(available)
+    ]
+
 
 def get_cls_idx(num_per_cls, y_train, is_upsampling=False):
-    """Get the seleted index for the training images.
-    Given number of selected images per class, return the image indexes adopted.
-    Args:
-        num_per_cls: a list of number of images per class
-        y_train: the clean label for class selection
-        is_upsampling: whether up sampling to strick a balance
-    Returns:
-        selected_idx: a list of selected images for training use
-    """
-    cls_num = len(num_per_cls)
-    selected_idx = []
-    for cls_idx in range(cls_num):
-        idx_this_class = list(np.where(np.array(y_train) == cls_idx)[0])
-        indices = random.sample(idx_this_class, num_per_cls[cls_idx])
-        if is_upsampling:
-            up_samling = random.choices(indices, k=int(50000/cls_num)-len(indices))
-            selected_idx.extend(up_samling)
-        selected_idx.extend(indices)
-    return selected_idx
+    """Sample without replacement, then optionally match the largest retained class."""
+    labels = np.asarray(y_train).reshape(-1)
+    selected = []
+    target = max(num_per_cls)
+    for cls, count in enumerate(num_per_cls):
+        candidates = np.flatnonzero(labels == cls).tolist()
+        indices = random.sample(candidates, count)
+        if is_upsampling and indices:
+            indices += random.choices(indices, k=target - count)
+        selected.extend(indices)
+    return selected

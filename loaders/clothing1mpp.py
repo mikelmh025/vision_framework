@@ -151,66 +151,16 @@ class Clothing1mPP(Dataset):
         return path_list, labels
 
 
-    # Support function for imbalance training
     def get_imb(self):
-        self.img_num_per_cls = self.get_cls_num(dataset_name='clothing1mpp', y_train=self.targets,
-                                imb_factor=self.imb_factor)
-        selected_idx = self.get_cls_idx(num_per_cls=self.img_num_per_cls, y_train=self.targets,
-                             is_upsampling=self.is_upsampling)
-        
-        random.shuffle(selected_idx)
-        # select from list 
-        self.data = [self.data[idx] for idx in selected_idx]
-        self.targets = self.targets[selected_idx]
+        from datasets import get_cls_num, get_cls_idx
 
-    # Support function for imbalance training
-    def get_cls_num(self, dataset_name, y_train, imb_factor=None):
-        """Get a list of image numbers for each class.
-        Given cifar version Num of imgs follows emponential distribution
-        img max: 5000 / 500 * e^(-imb * 0);
-        img min: 5000 / 500 * e^(-imb * int(dataset_name - 1))
-        exp(-imb * (int(dataset_name) - 1)) = img_max / img_min
-        Args:
-            dataset_name: str, 'cifar10', 'cifar100
-            y_train: the training label
-            imb_factor: float, imbalance factor: img_min/img_max, None if geting
-            default cifar data number
-        Returns:
-            img_num_per_cls: a list of number of images per class
-        """
-        cls_num_dict ={'cifar10': 10, 'cifar100': 100,'clothing1mpp': 12}
-        cls_num = cls_num_dict[dataset_name]
-        img_max = len(list(np.where(np.array(y_train) == 0)[0]))
-        if imb_factor is None:
-            return [img_max] * cls_num
-        img_num_per_cls = []
-        for cls_idx in range(cls_num):
-            idx_this_class = list(np.where(np.array(y_train) == cls_idx)[0])
-            num = img_max * (imb_factor**(cls_idx / (cls_num - 1.0)))
-            img_num_per_cls.append(min(int(num), len(idx_this_class)))
-        return img_num_per_cls
-    
-    # Support function for imbalance training
-    def get_cls_idx(self, num_per_cls, y_train, is_upsampling=False):
-        """Get the seleted index for the training images.
-        Given number of selected images per class, return the image indexes adopted.
-        Args:
-            num_per_cls: a list of number of images per class
-            y_train: the clean label for class selection
-            is_upsampling: whether up sampling to strick a balance
-        Returns:
-            selected_idx: a list of selected images for training use
-        """
-        cls_num = len(num_per_cls)
-        selected_idx = []
-        for cls_idx in range(cls_num):
-            idx_this_class = list(np.where(np.array(y_train) == cls_idx)[0])
-            indices = random.sample(idx_this_class, num_per_cls[cls_idx])
-            if is_upsampling:
-                up_samling = random.choices(indices, k=int(50000/cls_num)-len(indices))
-                selected_idx.extend(up_samling)
-            selected_idx.extend(indices)
-        return selected_idx
+        self.img_num_per_cls = get_cls_num(
+            self.targets, self.imb_factor, int(self.targets.max()) + 1)
+        selected = get_cls_idx(self.img_num_per_cls, self.targets, self.is_upsampling)
+        random.shuffle(selected)
+        self.data = [self.data[idx] for idx in selected]
+        self.targets = self.targets[selected]
+
 
 if __name__ == '__main__':
     root = '/media/otter/cloth1m/version1'
