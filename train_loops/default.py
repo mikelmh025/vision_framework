@@ -22,8 +22,8 @@ def train_epoch_default(train_package):
 
         inputs, labels = data[0].to(device), data[1].to(device)
         inputs, labels = inputs.float(), labels.long()
-        if len(labels.shape)>1:
-            labels = torch.squeeze(labels)
+        if labels.ndim == 2 and labels.size(1) == 1:
+            labels = labels.squeeze(1)
 
         optimizer.zero_grad()
         outputs = model(inputs)
@@ -77,8 +77,8 @@ def eval(test_package):
     for i, data in enumerate(valloader):
         inputs, labels = data[0].to(device), data[1].to(device)
         inputs, labels = inputs.float(), labels.long()
-        if len(labels.shape)>1:
-            labels = torch.squeeze(labels)
+        if labels.ndim == 2 and labels.size(1) == 1:
+            labels = labels.squeeze(1)
         outputs = model(inputs)
         correct += (outputs.argmax(1) == labels).sum().item()
         total += labels.size(0)

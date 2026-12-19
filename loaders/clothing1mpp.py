@@ -6,7 +6,6 @@ import os
 import numpy as np
 import json
 from PIL import Image
-import imghdr
 import random
 
 import torch
@@ -69,7 +68,7 @@ class Clothing1mPP(Dataset):
         print("#############################################")
 
         self.data = np.array(self.data)
-        self.targets = np.array(self.targets).astype(np.long)
+        self.targets = np.array(self.targets).astype(np.int64)
 
     def __len__(self):
         return len(self.data)
@@ -135,7 +134,7 @@ class Clothing1mPP(Dataset):
             # if item['file_path'].split('.')[-1] not in valid_subfix: continue
 
             # Get path info
-            path_list.append(self.root + item['file_path'])            
+            path_list.append(os.path.join(self.root, item['file_path'].lstrip('/')))
             
             # Get label info
             for key in self.label_types:

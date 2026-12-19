@@ -53,6 +53,7 @@ def train_eval_loop(full_package, config):
     while (full_package['epoch'] < config['train']['epochs']
            and (max_steps <= 0 or full_package['it_global'] < max_steps)):
         # train loop
+        full_package['model'].train()
         train_loss = train_control(full_package, config['train']['loop_type'])
         # test loop
         acc = test.test_control(full_package, config['test']['loop_type'])

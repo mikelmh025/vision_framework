@@ -19,6 +19,8 @@ def test_default(test_package):
     correct, total = 0.0, 0.0
     for i, data in enumerate(testloader):
         inputs, labels = data[0].to(device), data[1].to(device)
+        if labels.ndim == 2 and labels.size(1) == 1:
+            labels = labels.squeeze(1)
         outputs = model(inputs)
         # loss += criterion(outputs, labels).item()
         correct += (outputs.argmax(1) == labels).sum().item()
